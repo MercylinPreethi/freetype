@@ -56,21 +56,63 @@
             TT_INTERPRETER_VERSION_40 )
 #endif
 
-#define PROJECT( v1, v2 )                                   \
-          exc->func_project( exc,                           \
-                             SUB_LONG( (v1)->x, (v2)->x ),  \
-                             SUB_LONG( (v1)->y, (v2)->y ) )
+  /* Indirect-call promotion for the projection callbacks.                 */
+  /*                                                                       */
+  /* `exc->func_project' / `exc->func_dualproj' are set by Compute_Funcs   */
+  /* to one of exactly three functions (see Compute_Funcs below):          */
+  /* Project_x, Project_y, or Project/Dual_Project.  The first two are     */
+  /* `return dx;' and `return dy;' -- a full indirect call, with its       */
+  /* register shuffling and (badly predicted) indirect branch, to move one */
+  /* register.  They are also the overwhelmingly common case: FreeType's   */
+  /* own comment on the specialized movers says "in 90% of the cases".     */
+  /*                                                                       */
+  /* tt_project() compares the callback against those two known targets    */
+  /* and, on a match, executes the callee's body inline; otherwise it      */
+  /* performs the original indirect call.  This is exactly LLVM's          */
+  /* IndirectCallPromotion transform (compare-and-inline with the original */
+  /* indirect edge retained as fallback), done by hand because without a   */
+  /* profile the compiler has no value profile for `func_project'.  The    */
+  /* result is identical for every possible callback value.                */
 
-#define DUALPROJ( v1, v2 )                                   \
-          exc->func_dualproj( exc,                           \
-                              SUB_LONG( (v1)->x, (v2)->x ),  \
-                              SUB_LONG( (v1)->y, (v2)->y ) )
+  static FT_F26Dot6
+  Project_x( TT_ExecContext  exc,
+             FT_Pos          dx,
+             FT_Pos          dy );
 
-#define FAST_PROJECT( v )                          \
-          exc->func_project( exc, (v)->x, (v)->y )
+  static FT_F26Dot6
+  Project_y( TT_ExecContext  exc,
+             FT_Pos          dx,
+             FT_Pos          dy );
 
-#define FAST_DUALPROJ( v )                          \
-          exc->func_dualproj( exc, (v)->x, (v)->y )
+  static FT_F26Dot6
+  tt_project( TT_ExecContext    exc,
+              TT_Project_Func   func,
+              FT_Pos            dx,
+              FT_Pos            dy )
+  {
+    if ( func == (TT_Project_Func)Project_x )
+      return dx;
+    if ( func == (TT_Project_Func)Project_y )
+      return dy;
+    return func( exc, dx, dy );
+  }
+
+
+#define PROJECT( v1, v2 )                                  \
+          tt_project( exc, exc->func_project,              \
+                      SUB_LONG( (v1)->x, (v2)->x ),        \
+                      SUB_LONG( (v1)->y, (v2)->y ) )
+
+#define DUALPROJ( v1, v2 )                                 \
+          tt_project( exc, exc->func_dualproj,             \
+                      SUB_LONG( (v1)->x, (v2)->x ),        \
+                      SUB_LONG( (v1)->y, (v2)->y ) )
+
+#define FAST_PROJECT( v )                                  \
+          tt_project( exc, exc->func_project, (v)->x, (v)->y )
+
+#define FAST_DUALPROJ( v )                                 \
+          tt_project( exc, exc->func_dualproj, (v)->x, (v)->y )
 
 
   /**************************************************************************
