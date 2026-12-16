@@ -1401,19 +1401,10 @@ typedef ptrdiff_t  FT_PtrDist;
   }
 
 
-#ifdef STANDALONE_
-
-  /**************************************************************************
-   *
-   * The following functions should only compile in stand-alone mode,
-   * i.e., when building this component without the rest of FreeType.
-   *
-   */
-
   /**************************************************************************
    *
    * @Function:
-   *   FT_Outline_Decompose
+   *   gray_outline_decompose
    *
    * @Description:
    *   Walk over an outline's structure to decompose it into individual
@@ -1421,14 +1412,13 @@ typedef ptrdiff_t  FT_PtrDist;
    *   `move to' and `close to' operations to indicate the start and end
    *   of new contours in the outline.
    *
+   *   This is a copy of `FT_Outline_Decompose' that calls the `gray_*'
+   *   emitters directly with an identity transform (zero shift and
+   *   delta).
+   *
    * @Input:
    *   outline ::
    *     A pointer to the source target.
-   *
-   *   func_interface ::
-   *     A table of `emitters', i.e., function pointers
-   *     called during decomposition to indicate path
-   *     operations.
    *
    * @InOut:
    *   user ::
@@ -1441,20 +1431,16 @@ typedef ptrdiff_t  FT_PtrDist;
    *   Error code.  0 means success.
    */
   static int
-  FT_Outline_Decompose( const FT_Outline*        outline,
-                        const FT_Outline_Funcs*  func_interface,
-                        void*                    user )
+  gray_outline_decompose( const FT_Outline*  outline,
+                          void*              user )
   {
-#undef SCALED
-#define SCALED( x )  ( (x) * ( 1L << shift ) - delta )
-
     FT_Vector   v_last;
     FT_Vector   v_control;
     FT_Vector   v_start;
 
-    FT_Vector*  point;
-    FT_Vector*  limit;
-    char*       tags;
+    FT_Vector*      point;
+    FT_Vector*      limit;
+    unsigned char*  tags;
 
     int         error;
 
@@ -1464,18 +1450,6 @@ typedef ptrdiff_t  FT_PtrDist;
 
     char  tag;       /* current point's state           */
 
-    int   shift;
-    TPos  delta;
-
-
-    if ( !outline )
-      return FT_THROW( Invalid_Outline );
-
-    if ( !func_interface )
-      return FT_THROW( Invalid_Argument );
-
-    shift = func_interface->shift;
-    delta = func_interface->delta;
 
     last = -1;
     for ( n = 0; n < outline->n_contours; n++ )
@@ -1489,13 +1463,8 @@ typedef ptrdiff_t  FT_PtrDist;
 
       limit = outline->points + last;
 
-      v_start   = outline->points[first];
-      v_start.x = SCALED( v_start.x );
-      v_start.y = SCALED( v_start.y );
-
-      v_last   = outline->points[last];
-      v_last.x = SCALED( v_last.x );
-      v_last.y = SCALED( v_last.y );
+      v_start = outline->points[first];
+      v_last  = outline->points[last];
 
       v_control = v_start;
 
@@ -1535,7 +1504,7 @@ typedef ptrdiff_t  FT_PtrDist;
 
       FT_TRACE5(( "  move to (%.2f, %.2f)\n",
                   v_start.x / 64.0, v_start.y / 64.0 ));
-      error = func_interface->move_to( &v_start, user );
+      error = gray_move_to( &v_start, user );
       if ( error )
         goto Exit;
 
@@ -1549,23 +1518,19 @@ typedef ptrdiff_t  FT_PtrDist;
         {
         case FT_CURVE_TAG_ON:  /* emit a single line_to */
           {
-            FT_Vector  vec;
+            FT_Vector  vec = *point;
 
-
-            vec.x = SCALED( point->x );
-            vec.y = SCALED( point->y );
 
             FT_TRACE5(( "  line to (%.2f, %.2f)\n",
                         vec.x / 64.0, vec.y / 64.0 ));
-            error = func_interface->line_to( &vec, user );
+            error = gray_line_to( &vec, user );
             if ( error )
               goto Exit;
             continue;
           }
 
         case FT_CURVE_TAG_CONIC:  /* consume conic arcs */
-          v_control.x = SCALED( point->x );
-          v_control.y = SCALED( point->y );
+          v_control = *point;
 
         Do_Conic:
           if ( point < limit )
@@ -1578,8 +1543,7 @@ typedef ptrdiff_t  FT_PtrDist;
             tags++;
             tag = FT_CURVE_TAG( tags[0] );
 
-            vec.x = SCALED( point->x );
-            vec.y = SCALED( point->y );
+            vec = *point;
 
             if ( tag == FT_CURVE_TAG_ON )
             {
@@ -1587,7 +1551,7 @@ typedef ptrdiff_t  FT_PtrDist;
                           " with control (%.2f, %.2f)\n",
                           vec.x / 64.0, vec.y / 64.0,
                           v_control.x / 64.0, v_control.y / 64.0 ));
-              error = func_interface->conic_to( &v_control, &vec, user );
+              error = gray_conic_to( &v_control, &vec, user );
               if ( error )
                 goto Exit;
               continue;
@@ -1603,7 +1567,7 @@ typedef ptrdiff_t  FT_PtrDist;
                         " with control (%.2f, %.2f)\n",
                         v_middle.x / 64.0, v_middle.y / 64.0,
                         v_control.x / 64.0, v_control.y / 64.0 ));
-            error = func_interface->conic_to( &v_control, &v_middle, user );
+            error = gray_conic_to( &v_control, &v_middle, user );
             if ( error )
               goto Exit;
 
@@ -1615,7 +1579,7 @@ typedef ptrdiff_t  FT_PtrDist;
                       " with control (%.2f, %.2f)\n",
                       v_start.x / 64.0, v_start.y / 64.0,
                       v_control.x / 64.0, v_control.y / 64.0 ));
-          error = func_interface->conic_to( &v_control, &v_start, user );
+          error = gray_conic_to( &v_control, &v_start, user );
           goto Close;
 
         default:  /* FT_CURVE_TAG_CUBIC */
@@ -1630,11 +1594,8 @@ typedef ptrdiff_t  FT_PtrDist;
             point += 2;
             tags  += 2;
 
-            vec1.x = SCALED( point[-2].x );
-            vec1.y = SCALED( point[-2].y );
-
-            vec2.x = SCALED( point[-1].x );
-            vec2.y = SCALED( point[-1].y );
+            vec1 = point[-2];
+            vec2 = point[-1];
 
             if ( point <= limit )
             {
@@ -1644,8 +1605,7 @@ typedef ptrdiff_t  FT_PtrDist;
 
               tag = FT_CURVE_TAG( tags[0] );
 
-              vec.x = SCALED( point->x );
-              vec.y = SCALED( point->y );
+              vec = *point;
 
               if ( tag == FT_CURVE_TAG_CUBIC )
               {
@@ -1662,7 +1622,7 @@ typedef ptrdiff_t  FT_PtrDist;
                           vec.x / 64.0, vec.y / 64.0,
                           vec1.x / 64.0, vec1.y / 64.0,
                           vec2.x / 64.0, vec2.y / 64.0 ));
-              error = func_interface->cubic_to( &vec1, &vec2, &vec, user );
+              error = gray_cubic_to( &vec1, &vec2, &vec, user );
               if ( error )
                 goto Exit;
 
@@ -1679,7 +1639,7 @@ typedef ptrdiff_t  FT_PtrDist;
                         v_start.x / 64.0, v_start.y / 64.0,
                         vec1.x / 64.0, vec1.y / 64.0,
                         vec2.x / 64.0, vec2.y / 64.0 ));
-            error = func_interface->cubic_to( &vec1, &vec2, &v_start, user );
+            error = gray_cubic_to( &vec1, &vec2, &v_start, user );
             goto Close;
           }
         }
@@ -1688,7 +1648,7 @@ typedef ptrdiff_t  FT_PtrDist;
       /* close the contour with a line segment */
       FT_TRACE5(( "  line to (%.2f, %.2f)\n",
                   v_start.x / 64.0, v_start.y / 64.0 ));
-      error = func_interface->line_to( &v_start, user );
+      error = gray_line_to( &v_start, user );
 
     Close:
       if ( error )
@@ -1706,21 +1666,6 @@ typedef ptrdiff_t  FT_PtrDist;
     return FT_THROW( Invalid_Outline );
   }
 
-#endif /* STANDALONE_ */
-
-
-  FT_DEFINE_OUTLINE_FUNCS(
-    func_interface,
-
-    (FT_Outline_MoveTo_Func) gray_move_to,   /* move_to  */
-    (FT_Outline_LineTo_Func) gray_line_to,   /* line_to  */
-    (FT_Outline_ConicTo_Func)gray_conic_to,  /* conic_to */
-    (FT_Outline_CubicTo_Func)gray_cubic_to,  /* cubic_to */
-
-    0,                                       /* shift    */
-    0                                        /* delta    */
-  )
-
 
   static int
   gray_convert_glyph_inner( RAS_ARG_
@@ -1731,7 +1676,7 @@ typedef ptrdiff_t  FT_PtrDist;
 
     if ( continued )
       FT_Trace_Disable();
-    error = FT_Outline_Decompose( &ras.outline, &func_interface, &ras );
+    error = gray_outline_decompose( &ras.outline, &ras );
     if ( continued )
       FT_Trace_Enable();
 
